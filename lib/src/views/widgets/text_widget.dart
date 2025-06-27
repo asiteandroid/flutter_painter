@@ -342,7 +342,7 @@ class EditTextWidgetState extends State<EditTextWidget>
         // Removed Old drawable and add new as edited text is not reflecting on update method
         setState(() {
           var hiddenDraw = widget.controller.drawables.where((element) => (element.isHidden && element is TextDrawable)).toList();
-          if(hiddenDraw != null) {
+          if(hiddenDraw.isNotEmpty) {
             widget.controller.removeDrawable(hiddenDraw.first);
           }
           widget.controller.addDrawables([drawable]);
