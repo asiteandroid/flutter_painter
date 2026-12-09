@@ -6,10 +6,7 @@ class _TextWidget extends StatefulWidget {
   final Widget child;
 
   /// Creates a [_TextWidget] with the given [controller] and [child] widget.
-  const _TextWidget({
-    Key? key,
-    required this.child,
-  }) : super(key: key);
+  const _TextWidget({required this.child});
 
   @override
   _TextWidgetState createState() => _TextWidgetState();
@@ -24,17 +21,22 @@ class _TextWidgetState extends State<_TextWidget> {
   /// This is used to listen to new text events to create new text drawables.
   StreamSubscription<PainterEvent>? controllerEventSubscription;
 
-  @override
-  void initState() {
-    super.initState();
+  PainterController? controller;
 
-    // Listen to the stream of events from the paint controller
-    WidgetsBinding.instance?.addPostFrameCallback((timeStamp) {
-      controllerEventSubscription =
-          PainterController.of(context).events.listen((event) {
-        // When an [AddTextPainterEvent] event is received, create a new text drawable
-        if (event is AddTextPainterEvent) createDrawable();
-      });
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    final nextController = PainterController.of(context);
+    if (identical(controller, nextController)) return;
+
+    controllerEventSubscription?.cancel();
+    controller = nextController;
+    controllerEventSubscription = nextController.events.listen((event) {
+      if (event is AddTextPainterEvent) {
+        createDrawable();
+      } else if (event is EditTextPainterEvent) {
+        editDrawable(event.drawable);
+      }
     });
   }
 
@@ -42,6 +44,7 @@ class _TextWidgetState extends State<_TextWidget> {
   void dispose() {
     // Cancel subscription to events from painter controller
     controllerEventSubscription?.cancel();
+    controller = null;
     super.dispose();
   }
 
@@ -62,11 +65,12 @@ class _TextWidgetState extends State<_TextWidget> {
   /// This handles notifications of type [ObjectDrawableReselectedNotification] to edit
   /// an existing [TextDrawable].
   bool onObjectDrawableNotification(
-      ObjectDrawableReselectedNotification notification) {
+    ObjectDrawableReselectedNotification notification,
+  ) {
     final drawable = notification.drawable;
 
     if (drawable is TextDrawable) {
-      openTextEditor(drawable);
+      editDrawable(drawable);
       // Mark notification as handled
       return true;
     }
@@ -79,62 +83,68 @@ class _TextWidgetState extends State<_TextWidget> {
     if (selectedDrawable != null) return;
 
     // Calculate the center of the painter
-    final renderBox = PainterController.of(context)
-        .painterKey
-        .currentContext
-        ?.findRenderObject() as RenderBox?;
+    final renderBox =
+        PainterController.of(
+              context,
+            ).painterKey.currentContext?.findRenderObject()
+            as RenderBox?;
     final center = renderBox == null
         ? Offset.zero
-        : Offset(
-            renderBox.size.width / 2,
-            renderBox.size.height / 2,
-          );
+        : Offset(renderBox.size.width / 2, renderBox.size.height / 2);
 
     // Create a new hidden empty entry in the center of the painter
     final drawable = TextDrawable(
       text: '',
       position: center,
       style: settings.textStyle,
+      textAlign: settings.textAlign,
       hidden: true,
     );
     PainterController.of(context).addDrawables([drawable]);
 
-    if (mounted) {
-      setState(() {
-        selectedDrawable = drawable;
-      });
-    }
+    editDrawable(drawable, true);
+  }
 
-    openTextEditor(drawable, true).then((value) {
+  /// Opens [drawable] in the text editor if another text is not being edited.
+  Future<void> editDrawable(TextDrawable drawable, [bool isNew = false]) async {
+    if (!mounted || selectedDrawable != null) return;
+    if (!PainterController.of(context).drawables.contains(drawable)) return;
+
+    setState(() {
+      selectedDrawable = drawable;
+    });
+
+    try {
+      await openTextEditor(drawable, isNew);
+    } finally {
       if (mounted) {
         setState(() {
           selectedDrawable = null;
         });
       }
-    });
+    }
   }
 
   /// Opens an editor to edit the text of [drawable].
-  Future<void> openTextEditor(TextDrawable drawable,
-      [bool isNew = false]) async {
+  Future<void> openTextEditor(
+    TextDrawable drawable, [
+    bool isNew = false,
+  ]) async {
     await Navigator.push(
-        context,
-        PageRouteBuilder(
-            transitionDuration: const Duration(milliseconds: 300),
-            reverseTransitionDuration: const Duration(milliseconds: 300),
-            opaque: false,
-            pageBuilder: (context, animation, secondaryAnimation) =>
-                EditTextWidget(
-                  controller: PainterController.of(context),
-                  drawable: drawable,
-                  isNew: isNew,
-                ),
-            transitionsBuilder:
-                (context, animation, secondaryAnimation, child) =>
-                    FadeTransition(
-                      opacity: animation,
-                      child: child,
-                    )));
+      context,
+      PageRouteBuilder(
+        transitionDuration: const Duration(milliseconds: 300),
+        reverseTransitionDuration: const Duration(milliseconds: 300),
+        opaque: false,
+        pageBuilder: (context, animation, secondaryAnimation) => EditTextWidget(
+          controller: PainterController.of(context),
+          drawable: drawable,
+          isNew: isNew,
+        ),
+        transitionsBuilder: (context, animation, secondaryAnimation, child) =>
+            FadeTransition(opacity: animation, child: child),
+      ),
+    );
   }
 }
 
@@ -152,11 +162,11 @@ class EditTextWidget extends StatefulWidget {
   final bool isNew;
 
   const EditTextWidget({
-    Key? key,
+    super.key,
     required this.controller,
     required this.drawable,
     this.isNew = false,
-  }) : super(key: key);
+  });
 
   @override
   EditTextWidgetState createState() => EditTextWidgetState();
@@ -178,37 +188,62 @@ class EditTextWidgetState extends State<EditTextWidget>
   /// This is used to detect when the keyboard starts closing.
   double bottomViewInsets = 0;
 
+  /// Alignment used by the text currently being edited.
+  late TextAlign textAlign;
+
   /// Getter for [TextSettings] from `widget.controller.value` to make code more readable.
   TextSettings get settings => widget.controller.value.settings.text;
 
   bool disposed = false;
 
+  /// Asite: hidden stand-in for an existing [widget.drawable] while it is edited, so the original
+  /// text does not show through the editor and overlap the text field on phones.
+  TextDrawable? _hiddenOriginal;
+
   @override
   void initState() {
     super.initState();
+
+    // Asite: hide the existing text after the first frame (not during build).
+    if (!widget.isNew) {
+      WidgetsBinding.instance.addPostFrameCallback((_) => _hideOriginal());
+    }
 
     // Initialize the focus node
     textFieldNode = settings.focusNode ?? FocusNode();
     textFieldNode.addListener(focusListener);
 
     // Requests focus for the focus node after the first frame is rendered
-    WidgetsBinding.instance?.addPostFrameCallback((timeStamp) {
+    WidgetsBinding.instance.addPostFrameCallback((timeStamp) {
       textFieldNode.requestFocus();
     });
 
     // Initialize the text in the [TextField] to the drawable text
     textEditingController.text = widget.drawable.text;
+    textAlign = widget.drawable.textAlign;
 
     // Add this object as an observer for widget bindings
     //
     // This is used to check the bottom view insets (the keyboard size on mobile)
-    WidgetsBinding.instance?.addObserver(this);
+    WidgetsBinding.instance.addObserver(this);
   }
 
   @override
   void dispose() {
+    // Asite: the editor closed without onEditingComplete (e.g. its route was popped), so show the
+    // original text again. Deferred because the tree is locked while it is disposed.
+    final hidden = _hiddenOriginal;
+    if (hidden != null) {
+      _hiddenOriginal = null;
+      final controller = widget.controller;
+      final original = widget.drawable;
+      WidgetsBinding.instance.addPostFrameCallback(
+        (_) => _showOriginal(controller, hidden, original),
+      );
+    }
+
     // Remove this object from being an observer
-    WidgetsBinding.instance?.removeObserver(this);
+    WidgetsBinding.instance.removeObserver(this);
 
     // Stop listening to the focus node
     textFieldNode.removeListener(focusListener);
@@ -230,8 +265,9 @@ class EditTextWidgetState extends State<EditTextWidget>
     final mediaQuery = MediaQuery.of(context);
     final screenHeight = mediaQuery.size.height;
     final keyboardHeight = mediaQuery.viewInsets.bottom;
-    final renderBox = widget.controller.painterKey.currentContext
-        ?.findRenderObject() as RenderBox?;
+    final renderBox =
+        widget.controller.painterKey.currentContext?.findRenderObject()
+            as RenderBox?;
     final y = renderBox?.localToGlobal(Offset.zero).dy ?? 0;
     final height = renderBox?.size.height ?? screenHeight;
 
@@ -242,26 +278,32 @@ class EditTextWidgetState extends State<EditTextWidget>
         color: Colors.black38,
         child: Padding(
           padding: EdgeInsets.only(
-              bottom: (keyboardHeight - (screenHeight - height - y))
-                  .clamp(0, screenHeight)),
-          child: Center(
-            child: TextField(
-              decoration: const InputDecoration(
-                border: InputBorder.none,
-                contentPadding: EdgeInsets.zero,
-                isDense: true,
+            bottom: (keyboardHeight - (screenHeight - height - y)).clamp(
+              0,
+              screenHeight,
+            ),
+          ),
+          child: ValueListenableBuilder<PainterControllerValue>(
+            valueListenable: widget.controller,
+            builder: (context, value, child) => Center(
+              child: TextField(
+                decoration: const InputDecoration(
+                  border: InputBorder.none,
+                  contentPadding: EdgeInsets.zero,
+                  isDense: true,
+                ),
+                cursorColor: Colors.white,
+                buildCounter: buildEmptyCounter,
+                maxLength: 1000,
+                minLines: 1,
+                maxLines: 10,
+                controller: textEditingController,
+                focusNode: textFieldNode,
+                style: value.settings.text.textStyle,
+                textAlign: textAlign,
+                textAlignVertical: TextAlignVertical.center,
+                onEditingComplete: onEditingComplete,
               ),
-              cursorColor: Colors.white,
-              buildCounter: buildEmptyCounter,
-              maxLength: 1000,
-              minLines: 1,
-              maxLines: 10,
-              controller: textEditingController,
-              focusNode: textFieldNode,
-              style: settings.textStyle,
-              textAlign: TextAlign.center,
-              textAlignVertical: TextAlignVertical.center,
-              onEditingComplete: onEditingComplete,
             ),
           ),
         ),
@@ -276,17 +318,16 @@ class EditTextWidgetState extends State<EditTextWidget>
   @override
   void didChangeMetrics() {
     super.didChangeMetrics();
-    final value = WidgetsBinding.instance?.window.viewInsets.bottom;
+    final value = View.of(context).viewInsets.bottom;
 
     // If the previous value of bottom view insets is larger than the current value,
     // the keyboard is closing, so lose focus from the focus node
-    if ((value ?? bottomViewInsets) < bottomViewInsets &&
-        textFieldNode.hasFocus) {
+    if (value < bottomViewInsets && textFieldNode.hasFocus) {
       textFieldNode.unfocus();
     }
 
     // Update the bottom view insets for next check
-    bottomViewInsets = value ?? 0;
+    bottomViewInsets = value;
   }
 
   /// Listener to focus events for [textFieldNode]
@@ -294,15 +335,6 @@ class EditTextWidgetState extends State<EditTextWidget>
     if (!mounted) return;
     if (!textFieldNode.hasFocus) {
       onEditingComplete();
-    } else {
-      // Added to hide selected text drawable as it overlaps with text in ios/android phones
-      if(widget.controller.selectedObjectDrawable != null) {
-        var textDraw = widget.controller.selectedObjectDrawable as TextDrawable;
-        setState(() {
-          widget.controller.replaceDrawable(textDraw,textDraw.copyWith(hidden: true));
-          widget.controller.deselectObjectDrawable();
-        });
-      }
     }
   }
 
@@ -310,48 +342,20 @@ class EditTextWidgetState extends State<EditTextWidget>
   ///
   /// If the text is empty, it will remove the drawable from the controller.
   void onEditingComplete() {
+    _restoreOriginal();
     if (textEditingController.text.trim().isEmpty) {
       widget.controller.removeDrawable(widget.drawable);
       if (!widget.isNew) {
-        var hiddenDraw = widget.controller.drawables.where((element) => (element.isHidden && element is TextDrawable)).toList();
-        if(hiddenDraw != null) {
-          widget.controller.removeDrawable(hiddenDraw.first);
-        }
         DrawableDeletedNotification(widget.drawable).dispatch(context);
       }
     } else {
-      // Select last drawable after editing complete.
-      if(!widget.isNew && widget.drawable != null) {
-        setState(() {
-          widget.controller.value = widget.controller.value.copyWith(
-            selectedObjectDrawable: widget.drawable,
-          );
-        });
-      }
-      final drawable = (widget.controller.selectedObjectDrawable != null) ? (widget.controller.selectedObjectDrawable as TextDrawable).copyWith(
+      final drawable = widget.drawable.copyWith(
         text: textEditingController.text.trim(),
         style: settings.textStyle,
-        hidden: false,
-      ) : widget.drawable.copyWith(
-        text: textEditingController.text.trim(),
-        style: settings.textStyle,
+        textAlign: textAlign,
         hidden: false,
       );
-
-      if(widget.controller.selectedObjectDrawable != null) {
-        // Removed Old drawable and add new as edited text is not reflecting on update method
-        setState(() {
-          var hiddenDraw = widget.controller.drawables.where((element) => (element.isHidden && element is TextDrawable)).toList();
-          if(hiddenDraw.isNotEmpty) {
-            widget.controller.removeDrawable(hiddenDraw.first);
-          }
-          widget.controller.addDrawables([drawable]);
-        });
-      } else {
-        setState(() {
-          updateDrawable(widget.drawable, drawable);
-        });
-      }
+      updateDrawable(widget.drawable, drawable);
       if (widget.isNew) DrawableCreatedNotification(drawable).dispatch(context);
     }
     if (mounted && !disposed) {
@@ -363,19 +367,60 @@ class EditTextWidgetState extends State<EditTextWidget>
     }
   }
 
+  /// Asite: swaps [widget.drawable] for a hidden copy and deselects it. Sets the value directly,
+  /// so nothing is added to the undo history.
+  void _hideOriginal() {
+    if (!mounted || disposed || _hiddenOriginal != null) return;
+    final value = widget.controller.value;
+    final index = value.drawables.indexOf(widget.drawable);
+    if (index < 0) return;
+    final hidden = widget.drawable.copyWith(hidden: true);
+    widget.controller.value = value.copyWith(
+      drawables: List<Drawable>.of(value.drawables)..[index] = hidden,
+    );
+    _hiddenOriginal = hidden;
+  }
+
+  /// Asite: puts the visible, selected [widget.drawable] back before the edit is applied, so the
+  /// edit replaces (or removes) the original and undo returns to it.
+  void _restoreOriginal() {
+    final hidden = _hiddenOriginal;
+    if (hidden == null) return;
+    _hiddenOriginal = null;
+    _showOriginal(widget.controller, hidden, widget.drawable);
+  }
+
+  static void _showOriginal(
+    PainterController controller,
+    TextDrawable hidden,
+    TextDrawable original,
+  ) {
+    final value = controller.value;
+    final index = value.drawables.indexOf(hidden);
+    if (index < 0) return;
+    controller.value = value.copyWith(
+      drawables: List<Drawable>.of(value.drawables)..[index] = original,
+      selectedObjectDrawable: original,
+    );
+  }
+
   /// Updates the drawable in the painter controller.
   void updateDrawable(TextDrawable oldDrawable, TextDrawable newDrawable) {
-    widget.controller
-        .replaceDrawable(oldDrawable, newDrawable, newAction: !widget.isNew);
+    widget.controller.replaceDrawable(
+      oldDrawable,
+      newDrawable,
+      newAction: !widget.isNew,
+    );
   }
 
   /// Builds a null widget for the [TextField] counter.
   ///
   /// By default, [TextField] shows a character counter if the maxLength attribute
   /// is used. This is to override the counter and display nothing.
-  Widget? buildEmptyCounter(BuildContext context,
-          {required int currentLength,
-          int? maxLength,
-          required bool isFocused}) =>
-      null;
+  Widget? buildEmptyCounter(
+    BuildContext context, {
+    required int currentLength,
+    int? maxLength,
+    required bool isFocused,
+  }) => null;
 }

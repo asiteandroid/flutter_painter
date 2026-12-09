@@ -3,14 +3,20 @@ import 'dart:collection';
 import 'dart:ui' as ui;
 
 import 'package:collection/collection.dart';
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/rendering.dart' show RenderRepaintBoundary;
 import 'events/selected_object_drawable_removed_event.dart';
+import 'helpers/flood_fill.dart';
 import '../views/widgets/painter_controller_widget.dart';
 import 'actions/actions.dart';
 import 'drawables/image_drawable.dart';
+import 'drawables/path/flood_fill_drawable.dart';
 import 'events/events.dart';
 import 'drawables/background/background_drawable.dart';
 import 'drawables/object_drawable.dart';
+import 'drawables/object_group_drawable.dart';
+import 'drawables/text_drawable.dart';
 import 'settings/settings.dart';
 import '../views/painters/painter.dart';
 
@@ -21,6 +27,9 @@ import 'drawables/drawable.dart';
 /// * IMPORTANT: *
 /// Each [FlutterPainter] should have its own controller.
 class PainterController extends ValueNotifier<PainterControllerValue> {
+  /// Default upper bound for the sampled flood-fill raster.
+  static const int defaultMaxFloodFillPixels = 16000000;
+
   /// A controller for an event stream which widgets will listen to.
   ///
   /// This will dispatch events that represent actions, such as adding a new text drawable.
@@ -56,17 +65,19 @@ class PainterController extends ValueNotifier<PainterControllerValue> {
     PainterSettings settings = const PainterSettings(),
     List<Drawable>? drawables = const [],
     BackgroundDrawable? background,
-  }) : this.fromValue(PainterControllerValue(
-            settings: settings,
-            drawables: drawables ?? const [],
-            background: background));
+  }) : this.fromValue(
+         PainterControllerValue(
+           settings: settings,
+           drawables: drawables ?? const [],
+           background: background,
+         ),
+       );
 
   /// Create a [PainterController] from a [PainterControllerValue].
-  PainterController.fromValue(PainterControllerValue value)
-      : _eventsSteamController = StreamController<PainterEvent>.broadcast(),
-        painterKey = GlobalKey(),
-        transformationController = TransformationController(),
-        super(value);
+  PainterController.fromValue(super.value)
+    : _eventsSteamController = StreamController<PainterEvent>.broadcast(),
+      painterKey = GlobalKey(),
+      transformationController = TransformationController();
 
   /// The stream of [PainterEvent]s dispatched from this controller.
   ///
@@ -118,8 +129,11 @@ class PainterController extends ValueNotifier<PainterControllerValue> {
   /// that they need to update (it calls [notifyListeners]). For this reason,
   /// this method should only be called between frames, e.g. in response to user
   /// actions, not during the build, layout, or paint phases.
-  void insertDrawables(int index, Iterable<Drawable> drawables,
-      {bool newAction = true}) {
+  void insertDrawables(
+    int index,
+    Iterable<Drawable> drawables, {
+    bool newAction = true,
+  }) {
     final action = InsertDrawablesAction(index, drawables.toList());
     action.perform(this);
     _addAction(action, newAction);
@@ -140,8 +154,11 @@ class PainterController extends ValueNotifier<PainterControllerValue> {
   /// actions, not during the build, layout, or paint phases.
   ///
   /// [notifyListeners] will not be called if the return value is `false`.
-  bool replaceDrawable(Drawable oldDrawable, Drawable newDrawable,
-      {bool newAction = true}) {
+  bool replaceDrawable(
+    Drawable oldDrawable,
+    Drawable newDrawable, {
+    bool newAction = true,
+  }) {
     final action = ReplaceDrawableAction(oldDrawable, newDrawable);
     final value = action.perform(this);
     if (value) _addAction(action, newAction);
@@ -165,8 +182,22 @@ class PainterController extends ValueNotifier<PainterControllerValue> {
   bool removeDrawable(Drawable drawable, {bool newAction = true}) {
     final action = RemoveDrawableAction(drawable);
     final value = action.perform(this);
-    _addAction(action, newAction);
+    if (value) _addAction(action, newAction);
     return value;
+  }
+
+  /// Removes the currently selected object drawable.
+  ///
+  /// Returns `true` if an object was selected and removed, or `false` if there
+  /// was no selected object drawable.
+  ///
+  /// If [newAction] is `true`, the removal is added as an independent action
+  /// and can be [undo]ne in the future. If it is `false`, the action is
+  /// connected to the previous action and merged with it.
+  bool removeSelectedObjectDrawable({bool newAction = true}) {
+    final drawable = selectedObjectDrawable;
+    if (drawable == null) return false;
+    return removeDrawable(drawable, newAction: newAction);
   }
 
   /// Removes the last drawable from the controller value.
@@ -182,7 +213,8 @@ class PainterController extends ValueNotifier<PainterControllerValue> {
   ///
   /// [notifyListeners] will not be called if there are no drawables in the controller value.
   void removeLastDrawable({bool newAction = true}) {
-    removeDrawable(value.drawables.last);
+    if (value.drawables.isEmpty) return;
+    removeDrawable(value.drawables.last, newAction: newAction);
   }
 
   /// Removes all drawables from the controller value.
@@ -213,6 +245,62 @@ class PainterController extends ValueNotifier<PainterControllerValue> {
     final action = MergeDrawablesAction();
     action.perform(this);
     _addAction(action, newAction);
+  }
+
+  /// Groups only drawables that can be erased.
+  ///
+  /// Drawables with [Drawable.erasable] set to `false` remain outside the
+  /// group so they can stay interactive above the erased content.
+  void groupErasableDrawables({bool newAction = true}) {
+    final action = MergeDrawablesAction(erasableOnly: true);
+    action.perform(this);
+    _addAction(action, newAction);
+  }
+
+  /// Groups [drawables] into one selectable, transformable object.
+  ///
+  /// Every drawable must be a top-level object owned by this controller and
+  /// at least two distinct drawables are required. The group takes the
+  /// z-order position of the highest selected drawable.
+  ///
+  /// Returns the new group, or `null` when the request is invalid.
+  ObjectGroupDrawable? groupObjectDrawables(
+    Iterable<ObjectDrawable> drawables, {
+    bool selectGroup = true,
+    bool newAction = true,
+  }) {
+    final action = GroupObjectDrawablesAction(
+      drawables,
+      selectGroup: selectGroup,
+      maxWidth: painterKey.currentContext?.size?.width ?? double.infinity,
+    );
+    final group = action.perform(this);
+    if (group != null) _addAction(action, newAction);
+    return group;
+  }
+
+  /// Replaces [group] with its transformed child objects.
+  ///
+  /// Returns the restored child objects, or `null` when [group] is not a
+  /// top-level drawable owned by this controller.
+  List<ObjectDrawable>? ungroupObjectDrawable(
+    ObjectGroupDrawable group, {
+    bool newAction = true,
+  }) {
+    final action = UngroupObjectDrawableAction(group);
+    final drawables = action.perform(this);
+    if (drawables != null) _addAction(action, newAction);
+    return drawables;
+  }
+
+  /// Ungroups the currently selected object when it is a group.
+  ///
+  /// Returns the restored child objects, or `null` when the current selection
+  /// is not an [ObjectGroupDrawable].
+  List<ObjectDrawable>? ungroupSelectedObjectDrawable({bool newAction = true}) {
+    final selected = selectedObjectDrawable;
+    if (selected is! ObjectGroupDrawable) return null;
+    return ungroupObjectDrawable(selected, newAction: newAction);
   }
 
   void _addAction(ControllerAction action, bool newAction) {
@@ -272,6 +360,95 @@ class PainterController extends ValueNotifier<PainterControllerValue> {
     _eventsSteamController.add(const AddTextPainterEvent());
   }
 
+  /// Selects [drawable] and opens it in the attached painter's text editor.
+  ///
+  /// If [drawable] is not owned by this controller, this method does nothing.
+  void editTextDrawable(TextDrawable drawable) {
+    if (!value.drawables.contains(drawable)) return;
+
+    selectObjectDrawable(drawable);
+    _eventsSteamController.add(EditTextPainterEvent(drawable));
+  }
+
+  @override
+  void dispose() {
+    _eventsSteamController.close();
+    transformationController.dispose();
+    super.dispose();
+  }
+
+  /// Captures a rendered widget and adds it as an editable [ImageDrawable].
+  ///
+  /// Wrap the widget in a [RepaintBoundary] using [repaintBoundaryKey]. The
+  /// widget must be attached, laid out, and painted before capture. The result
+  /// is a raster snapshot, not a live interactive widget.
+  ///
+  /// When [pixelRatio] is omitted, the boundary's device pixel ratio is used
+  /// while its logical dimensions are preserved. [size] can override the
+  /// drawable's initial logical fit bounds, and [position] defaults to the
+  /// painter center. [tag] and [erasable] behave as they do on
+  /// [ImageDrawable]. The caller owns the captured image and should dispose
+  /// `result.image` after removing the drawable permanently.
+  Future<ImageDrawable> addWidgetSnapshot(
+    GlobalKey repaintBoundaryKey, {
+    double? pixelRatio,
+    Size? size,
+    Offset? position,
+    String? tag,
+    bool erasable = true,
+  }) async {
+    if (pixelRatio != null && (!pixelRatio.isFinite || pixelRatio <= 0)) {
+      throw RangeError.value(
+        pixelRatio,
+        'pixelRatio',
+        'must be finite and greater than zero',
+      );
+    }
+
+    final context = repaintBoundaryKey.currentContext;
+    if (context == null || !context.mounted) {
+      throw StateError(
+        'The repaint boundary must be attached before it can be captured.',
+      );
+    }
+    final renderObject = context.findRenderObject();
+    if (renderObject is! RenderRepaintBoundary) {
+      throw StateError(
+        'repaintBoundaryKey must belong to a RepaintBoundary widget.',
+      );
+    }
+    if (!renderObject.attached || !renderObject.hasSize) {
+      throw StateError(
+        'The repaint boundary must be laid out before it can be captured.',
+      );
+    }
+
+    final logicalSize = size ?? renderObject.size;
+    if (!logicalSize.isFinite || logicalSize.isEmpty) {
+      throw ArgumentError.value(
+        logicalSize,
+        'size',
+        'must be finite and non-empty',
+      );
+    }
+
+    final effectivePixelRatio = pixelRatio ?? View.of(context).devicePixelRatio;
+    final image = await renderObject.toImage(pixelRatio: effectivePixelRatio);
+    try {
+      return _addImage(
+        image,
+        logicalSize,
+        sourceRect: ImageDrawable.fullSourceRect(image),
+        tag: tag,
+        position: position,
+        erasable: erasable,
+      );
+    } catch (_) {
+      image.dispose();
+      rethrow;
+    }
+  }
+
   /// Adds an [ImageDrawable] to the center of the painter.
   ///
   /// If [size] is provided, the drawable will scaled to fit that size.
@@ -289,26 +466,250 @@ class PainterController extends ValueNotifier<PainterControllerValue> {
   /// }
   /// ```
   void addImage(ui.Image image, [Size? size]) {
+    _addImage(image, size);
+  }
+
+  /// Adds a tagged [ImageDrawable] to the center of the painter.
+  ///
+  /// Use [tag] to identify an application-specific image or sticker type.
+  /// [sourceRect] uses source-image pixel coordinates when provided.
+  void addTaggedImage(
+    ui.Image image, {
+    required String tag,
+    Size? size,
+    Rect? sourceRect,
+  }) {
+    _addImage(image, size, sourceRect: sourceRect, tag: tag);
+  }
+
+  /// Adds a cropped [ImageDrawable] to the center of the painter.
+  ///
+  /// [sourceRect] uses source-image pixel coordinates. If [size] is provided,
+  /// the cropped area is scaled to fit that size.
+  void addCroppedImage(ui.Image image, Rect sourceRect, [Size? size]) {
+    _addImage(image, size, sourceRect: sourceRect);
+  }
+
+  /// Adds a blurred source-image region as a movable rectangle or oval.
+  ///
+  /// [sourceRect] uses source-image pixel coordinates. [position] uses painter
+  /// coordinates and defaults to the painter center. If [size] is provided,
+  /// the cropped source is scaled to fit that size while preserving its aspect
+  /// ratio. The caller retains ownership of [image]. This visually obscures
+  /// rendered output but does not remove pixels from the source image.
+  void addBlurredImage(
+    ui.Image image,
+    Rect sourceRect, {
+    Offset? position,
+    Size? size,
+    double blurSigma = 12,
+    ImageDrawableShape shape = ImageDrawableShape.rectangle,
+  }) {
+    _addImage(
+      image,
+      size,
+      sourceRect: sourceRect,
+      position: position,
+      blurSigma: blurSigma,
+      shape: shape,
+    );
+  }
+
+  ImageDrawable _addImage(
+    ui.Image image,
+    Size? size, {
+    Rect? sourceRect,
+    String? tag,
+    Offset? position,
+    double blurSigma = 0,
+    ImageDrawableShape shape = ImageDrawableShape.rectangle,
+    bool erasable = true,
+  }) {
     // Calculate the center of the painter
     final renderBox =
         painterKey.currentContext?.findRenderObject() as RenderBox?;
-    final center = renderBox == null
-        ? Offset.zero
-        : Offset(
-            renderBox.size.width / 2,
-            renderBox.size.height / 2,
-          );
+    final center =
+        position ??
+        (renderBox == null
+            ? Offset.zero
+            : Offset(renderBox.size.width / 2, renderBox.size.height / 2));
 
     final ImageDrawable drawable;
 
     if (size == null) {
-      drawable = ImageDrawable(image: image, position: center);
+      drawable = ImageDrawable(
+        image: image,
+        tag: tag,
+        position: center,
+        sourceRect: sourceRect,
+        blurSigma: blurSigma,
+        shape: shape,
+        erasable: erasable,
+      );
     } else {
       drawable = ImageDrawable.fittedToSize(
-          image: image, position: center, size: size);
+        image: image,
+        tag: tag,
+        position: center,
+        size: size,
+        sourceRect: sourceRect,
+        blurSigma: blurSigma,
+        shape: shape,
+        erasable: erasable,
+      );
     }
 
     addDrawables([drawable]);
+    return drawable;
+  }
+
+  /// Crops an existing [drawable] to [sourceRect].
+  ///
+  /// The crop participates in undo and redo. Returns `false` if [drawable]
+  /// does not belong to this controller. Use
+  /// `ImageDrawable.fullSourceRect(drawable.image)` to reset the crop.
+  bool cropImageDrawable(
+    ImageDrawable drawable,
+    Rect sourceRect, {
+    bool newAction = true,
+  }) {
+    if (!value.drawables.contains(drawable)) return false;
+    return replaceDrawable(
+      drawable,
+      drawable.copyWith(sourceRect: sourceRect),
+      newAction: newAction,
+    );
+  }
+
+  /// Samples the composed painter and creates a connected flood-fill region.
+  ///
+  /// [position] is expressed in painter coordinates. [tolerance] is a
+  /// per-channel percentage from 0 to 100 and defaults to the active
+  /// free-style setting. When this controller has not been laid out, [size]
+  /// must provide its intended painter coordinate size.
+  ///
+  /// The scanline search runs through Flutter's [compute] helper. Returns
+  /// `null` when [position] is outside the painter.
+  Future<FloodFillDrawable?> createFloodFill(
+    Offset position, {
+    Color? color,
+    int? tolerance,
+    Size? size,
+    int maxPixels = defaultMaxFloodFillPixels,
+  }) async {
+    final effectiveTolerance =
+        tolerance ?? value.settings.freeStyle.fillTolerance;
+    if (effectiveTolerance < 0 || effectiveTolerance > 100) {
+      throw RangeError.range(effectiveTolerance, 0, 100, 'tolerance');
+    }
+    if (maxPixels <= 0) {
+      throw RangeError.value(
+        maxPixels,
+        'maxPixels',
+        'must be greater than zero',
+      );
+    }
+
+    final coordinateSize = painterKey.currentContext?.size ?? size;
+    if (coordinateSize == null) {
+      throw StateError(
+        'A painter size is required before the controller is laid out.',
+      );
+    }
+    if (!coordinateSize.isFinite || coordinateSize.isEmpty) {
+      throw ArgumentError.value(
+        coordinateSize,
+        'size',
+        'must be finite and non-empty',
+      );
+    }
+    if (!position.dx.isFinite ||
+        !position.dy.isFinite ||
+        !Rect.fromLTWH(
+          0,
+          0,
+          coordinateSize.width,
+          coordinateSize.height,
+        ).contains(position)) {
+      return null;
+    }
+
+    final pixelWidth = coordinateSize.width.ceil();
+    final pixelHeight = coordinateSize.height.ceil();
+    final pixelCount = pixelWidth * pixelHeight;
+    if (pixelCount > maxPixels) {
+      throw StateError(
+        'Flood fill requires $pixelCount pixels, exceeding the '
+        '$maxPixels-pixel safety limit.',
+      );
+    }
+
+    final image = await renderImage(
+      Size(pixelWidth.toDouble(), pixelHeight.toDouble()),
+    );
+    final ByteData? byteData;
+    try {
+      byteData = await image.toByteData(format: ui.ImageByteFormat.rawRgba);
+    } finally {
+      image.dispose();
+    }
+    if (byteData == null) {
+      throw StateError('Could not read painter pixels for flood fill.');
+    }
+
+    final seedX = (position.dx / coordinateSize.width * pixelWidth).floor();
+    final seedY = (position.dy / coordinateSize.height * pixelHeight).floor();
+    final rawSpans = await compute(
+      findFloodFillSpans,
+      FloodFillRequest(
+        pixels: byteData.buffer.asUint8List(
+          byteData.offsetInBytes,
+          byteData.lengthInBytes,
+        ),
+        width: pixelWidth,
+        height: pixelHeight,
+        seedX: seedX,
+        seedY: seedY,
+        channelTolerance: (255 * effectiveTolerance / 100).round(),
+      ),
+    );
+    if (rawSpans.isEmpty) return null;
+
+    return FloodFillDrawable(
+      seed: position,
+      color: color ?? value.settings.freeStyle.color,
+      tolerance: effectiveTolerance,
+      pixelWidth: pixelWidth,
+      pixelHeight: pixelHeight,
+      coordinateSize: coordinateSize,
+      spans: <FloodFillSpan>[
+        for (var index = 0; index < rawSpans.length; index += 3)
+          FloodFillSpan(
+            y: rawSpans[index],
+            startX: rawSpans[index + 1],
+            endX: rawSpans[index + 2],
+          ),
+      ],
+    );
+  }
+
+  /// Creates and adds a flood fill as one undoable controller action.
+  Future<FloodFillDrawable?> addFloodFill(
+    Offset position, {
+    Color? color,
+    int? tolerance,
+    Size? size,
+    int maxPixels = defaultMaxFloodFillPixels,
+  }) async {
+    final drawable = await createFloodFill(
+      position,
+      color: color,
+      tolerance: tolerance,
+      size: size,
+      maxPixels: maxPixels,
+    );
+    if (drawable != null) addDrawables(<Drawable>[drawable]);
+    return drawable;
   }
 
   /// Renders the background and all other drawables to a [ui.Image] object.
@@ -324,9 +725,10 @@ class PainterController extends ValueNotifier<PainterControllerValue> {
       background: value.background,
     );
     painter.paint(canvas, size);
-    return await recorder
-        .endRecording()
-        .toImage(size.width.floor(), size.height.floor());
+    return await recorder.endRecording().toImage(
+      size.width.floor(),
+      size.height.floor(),
+    );
   }
 
   /// The currently selected object drawable.
@@ -344,9 +746,7 @@ class PainterController extends ValueNotifier<PainterControllerValue> {
   void selectObjectDrawable(ObjectDrawable? drawable) {
     if (drawable == value.selectedObjectDrawable) return;
     if (drawable != null && !value.drawables.contains(drawable)) return;
-    value = value.copyWith(
-      selectedObjectDrawable: drawable,
-    );
+    value = value.copyWith(selectedObjectDrawable: drawable);
   }
 
   /// Deselects the object drawable from the drawables.
@@ -417,8 +817,8 @@ class PainterControllerValue {
           : background,
       selectedObjectDrawable:
           selectedObjectDrawable == _NoObjectPassedBackgroundDrawable.instance
-              ? this.selectedObjectDrawable
-              : selectedObjectDrawable,
+          ? this.selectedObjectDrawable
+          : selectedObjectDrawable,
     );
   }
 
@@ -433,7 +833,12 @@ class PainterControllerValue {
   }
 
   @override
-  int get hashCode => Object.hash(_drawables, background, settings, selectedObjectDrawable);
+  int get hashCode => Object.hash(
+    Object.hashAll(_drawables),
+    background,
+    settings,
+    selectedObjectDrawable,
+  );
 }
 
 /// Private class that is used internally to represent no
@@ -450,7 +855,8 @@ class _NoBackgroundPassedBackgroundDrawable extends BackgroundDrawable {
   @override
   void draw(ui.Canvas canvas, ui.Size size) {
     throw UnimplementedError(
-        "This background drawable is only to hold the default value in the PainterControllerValue copyWith method, and must not be used otherwise.");
+      "This background drawable is only to hold the default value in the PainterControllerValue copyWith method, and must not be used otherwise.",
+    );
   }
 }
 
@@ -463,31 +869,33 @@ class _NoObjectPassedBackgroundDrawable extends ObjectDrawable {
 
   /// Private constructor.
   const _NoObjectPassedBackgroundDrawable._()
-      : super(
-          position: const Offset(0, 0),
-        );
+    : super(position: const Offset(0, 0));
 
   @override
-  ObjectDrawable copyWith(
-      {bool? hidden,
-      Set<ObjectDrawableAssist>? assists,
-      ui.Offset? position,
-      double? rotation,
-      double? scale,
-      bool? locked}) {
+  ObjectDrawable copyWith({
+    bool? hidden,
+    Set<ObjectDrawableAssist>? assists,
+    ui.Offset? position,
+    double? rotation,
+    double? scale,
+    bool? locked,
+  }) {
     throw UnimplementedError(
-        "This object drawable is only to hold the default value in the PainterControllerValue copyWith method, and must not be used otherwise.");
+      "This object drawable is only to hold the default value in the PainterControllerValue copyWith method, and must not be used otherwise.",
+    );
   }
 
   @override
   void drawObject(ui.Canvas canvas, ui.Size size) {
     throw UnimplementedError(
-        "This object drawable is only to hold the default value in the PainterControllerValue copyWith method, and must not be used otherwise.");
+      "This object drawable is only to hold the default value in the PainterControllerValue copyWith method, and must not be used otherwise.",
+    );
   }
 
   @override
   ui.Size getSize({double minWidth = 0.0, double maxWidth = double.infinity}) {
     throw UnimplementedError(
-        "This object drawable is only to hold the default value in the PainterControllerValue copyWith method, and must not be used otherwise.");
+      "This object drawable is only to hold the default value in the PainterControllerValue copyWith method, and must not be used otherwise.",
+    );
   }
 }
