@@ -1,5 +1,3 @@
-import 'dart:ui';
-
 import 'package:flutter/material.dart';
 
 import 'object_drawable.dart';
@@ -15,6 +13,9 @@ class TextDrawable extends ObjectDrawable {
   /// The direction of the text to be drawn.
   final TextDirection direction;
 
+  /// The alignment of the text within its available layout width.
+  final TextAlign textAlign;
+
   // A text painter which will paint the text on the canvas.
   final TextPainter textPainter;
 
@@ -23,30 +24,23 @@ class TextDrawable extends ObjectDrawable {
   /// The path will be drawn with the passed [style] if provided.
   TextDrawable({
     required this.text,
-    required Offset position,
+    required super.position,
     double rotation = 0,
-    double scale = 1,
-    this.style = const TextStyle(
-      fontSize: 14,
-      color: Colors.black,
-    ),
+    super.scale,
+    this.style = const TextStyle(fontSize: 14, color: Colors.black),
     this.direction = TextDirection.ltr,
-    bool locked = false,
-    bool hidden = false,
-    Set<ObjectDrawableAssist> assists = const <ObjectDrawableAssist>{},
-  })  : textPainter = TextPainter(
-          text: TextSpan(text: text, style: style),
-          textAlign: TextAlign.center,
-          textScaleFactor: scale,
-          textDirection: direction,
-        ),
-        super(
-            position: position,
-            rotationAngle: rotation,
-            scale: scale,
-            assists: assists,
-            locked: locked,
-            hidden: hidden);
+    this.textAlign = TextAlign.center,
+    super.locked,
+    super.hidden,
+    super.assists,
+    super.assistPaints,
+  }) : textPainter = TextPainter(
+         text: TextSpan(text: text, style: style),
+         textAlign: textAlign,
+         textScaler: TextScaler.linear(scale),
+         textDirection: direction,
+       ),
+       super(rotationAngle: rotation);
 
   /// Draws the text on the provided [canvas] of size [size].
   @override
@@ -56,8 +50,10 @@ class TextDrawable extends ObjectDrawable {
 
     // Paint the text on the canvas
     // It is shifted back by half of its width and height to be drawn in the center
-    textPainter.paint(canvas,
-        position - Offset(textPainter.width / 2, textPainter.height / 2));
+    textPainter.paint(
+      canvas,
+      position - Offset(textPainter.width / 2, textPainter.height / 2),
+    );
   }
 
   /// Creates a copy of this but with the given fields replaced with the new values.
@@ -65,6 +61,7 @@ class TextDrawable extends ObjectDrawable {
   TextDrawable copyWith({
     bool? hidden,
     Set<ObjectDrawableAssist>? assists,
+    Map<ObjectDrawableAssist, Paint>? assistPaints,
     String? text,
     Offset? position,
     double? rotation,
@@ -72,6 +69,7 @@ class TextDrawable extends ObjectDrawable {
     TextStyle? style,
     bool? locked,
     TextDirection? direction,
+    TextAlign? textAlign,
   }) {
     return TextDrawable(
       text: text ?? this.text,
@@ -80,7 +78,9 @@ class TextDrawable extends ObjectDrawable {
       scale: scale ?? this.scale,
       style: style ?? this.style,
       direction: direction ?? this.direction,
+      textAlign: textAlign ?? this.textAlign,
       assists: assists ?? this.assists,
+      assistPaints: assistPaints ?? this.assistPaints,
       hidden: hidden ?? this.hidden,
       locked: locked ?? this.locked,
     );
@@ -101,7 +101,8 @@ class TextDrawable extends ObjectDrawable {
   //       super == other &&
   //       other.text == text &&
   //       other.style == style &&
-  //       other.direction == direction;
+  //       other.direction == direction &&
+  //       other.textAlign == textAlign;
   // }
   //
   // @override
@@ -113,5 +114,6 @@ class TextDrawable extends ObjectDrawable {
   //     rotationAngle,
   //     scale,
   //     style,
-  //     direction);
+  //     direction,
+  //     textAlign);
 }
