@@ -4,7 +4,12 @@ import 'dart:math';
 import 'package:flutter/gestures.dart';
 // Asite: for the text editor in text_widget.dart.
 import 'package:flutter/material.dart'
-    show InputBorder, InputDecoration, TextField;
+    show
+        AdaptiveTextSelectionToolbar,
+        InputBorder,
+        InputDecoration,
+        MaterialLocalizations,
+        TextField;
 import 'package:flutter/services.dart' show LengthLimitingTextInputFormatter;
 import 'package:flutter/widgets.dart';
 
@@ -42,10 +47,8 @@ typedef DrawableDeletedCallback = void Function(Drawable drawable);
 typedef FreeStyleDrawingCallback = void Function(PathDrawable drawable);
 
 /// Defines the builder used with [FlutterPainter.builder] constructor.
-typedef FlutterPainterBuilderCallback = Widget Function(
-  BuildContext context,
-  Widget painter,
-);
+typedef FlutterPainterBuilderCallback =
+    Widget Function(BuildContext context, Widget painter);
 
 final Expando<Size> _painterCoordinateSpaceSizes = Expando<Size>(
   'flutter_painter_coordinate_space',

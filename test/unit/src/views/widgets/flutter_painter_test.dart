@@ -1,6 +1,7 @@
 import 'dart:typed_data';
 import 'dart:ui' as ui;
 
+import 'package:flutter/cupertino.dart' show DefaultCupertinoLocalizations;
 import 'package:flutter/material.dart';
 import 'package:flutter_painter/flutter_painter.dart';
 import 'package:flutter_painter/src/controllers/drawables/grouped_drawable.dart';
@@ -296,6 +297,57 @@ void main() {
       await tester.pumpAndSettle();
       expect(find.byType(AdaptiveTextSelectionToolbar), findsOneWidget);
       expect(tester.takeException(), isNull);
+    },
+    variant: const TargetPlatformVariant({
+      TargetPlatform.android,
+      TargetPlatform.iOS,
+    }),
+  );
+
+  testWidgets(
+    'Asite: the copy/paste menu works when only the painter has Material texts',
+    (tester) async {
+      final controller = PainterController();
+      addTearDown(controller.dispose);
+
+      await tester.pumpWidget(
+        WidgetsApp(
+          color: const Color(0xFFFFFFFF),
+          pageRouteBuilder:
+              <T>(RouteSettings settings, WidgetBuilder builder) =>
+                  PageRouteBuilder<T>(
+                    settings: settings,
+                    pageBuilder: (context, _, _) => builder(context),
+                  ),
+          home: Localizations(
+            locale: const Locale('en'),
+            delegates: const [
+              DefaultMaterialLocalizations.delegate,
+              DefaultCupertinoLocalizations.delegate,
+              DefaultWidgetsLocalizations.delegate,
+            ],
+            child: Material(child: FlutterPainter(controller: controller)),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      controller.addText();
+      await tester.pumpAndSettle();
+      await tester.enterText(find.byType(EditableText), 'Copy');
+      await tester.pumpAndSettle();
+
+      // A double tap selects the word on both platforms.
+      await tester.tap(find.byType(EditableText));
+      await tester.pump(const Duration(milliseconds: 50));
+      await tester.tap(find.byType(EditableText));
+      await tester.pumpAndSettle();
+      expect(tester.takeException(), isNull);
+      expect(find.text('Cut'), findsOneWidget);
+
+      await tester.tap(find.text('Cut'));
+      await tester.pumpAndSettle();
+      expect(tester.takeException(), isNull);
+      expect(find.text('Copy'), findsNothing);
     },
     variant: const TargetPlatformVariant({
       TargetPlatform.android,

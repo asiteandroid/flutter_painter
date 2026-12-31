@@ -84,8 +84,9 @@ class _TextWidgetState extends State<_TextWidget> {
 
     // Calculate the center of the painter
     final renderBox =
-        PainterController.of(context).painterKey.currentContext
-                ?.findRenderObject()
+        PainterController.of(
+              context,
+            ).painterKey.currentContext?.findRenderObject()
             as RenderBox?;
     final center = renderBox == null
         ? Offset.zero
@@ -302,6 +303,7 @@ class EditTextWidgetState extends State<EditTextWidget>
                 style: value.settings.text.textStyle,
                 textAlign: textAlign,
                 textAlignVertical: TextAlignVertical.center,
+                contextMenuBuilder: buildContextMenu,
                 onEditingComplete: onEditingComplete,
               ),
             ),
@@ -365,6 +367,20 @@ class EditTextWidgetState extends State<EditTextWidget>
 
       Navigator.pop(context);
     }
+  }
+
+  /// Asite: the copy/paste menu opens in the root overlay, which may be above the
+  /// [MaterialLocalizations] given to the painter, so pass on the ones found here.
+  Widget buildContextMenu(BuildContext _, EditableTextState state) {
+    if (SystemContextMenu.isSupportedByField(state)) {
+      return SystemContextMenu.editableText(editableTextState: state);
+    }
+    return Localizations.override(
+      context: context,
+      child: AdaptiveTextSelectionToolbar.editableText(
+        editableTextState: state,
+      ),
+    );
   }
 
   /// Asite: swaps [widget.drawable] for a hidden copy and deselects it. Sets the value directly,
