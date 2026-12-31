@@ -265,9 +265,12 @@ class EditTextWidgetState extends State<EditTextWidget>
     final mediaQuery = MediaQuery.of(context);
     final screenHeight = mediaQuery.size.height;
     final keyboardHeight = mediaQuery.viewInsets.bottom;
-    final renderBox =
-        widget.controller.painterKey.currentContext?.findRenderObject()
-            as RenderBox?;
+    // Asite: once the editor is finishing, the painter may already be deactivated (e.g. its last
+    // drawable was removed), and asking an inactive element for its render object throws.
+    final renderBox = disposed
+        ? null
+        : widget.controller.painterKey.currentContext?.findRenderObject()
+              as RenderBox?;
     final y = renderBox?.localToGlobal(Offset.zero).dy ?? 0;
     final height = renderBox?.size.height ?? screenHeight;
 

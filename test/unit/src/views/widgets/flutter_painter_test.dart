@@ -281,6 +281,122 @@ void main() {
   );
 
   testWidgets(
+    'Asite: clearing an edited text removes it and undo restores it',
+    (tester) async {
+      final drawable = TextDrawable(
+        text: 'Remove me',
+        position: const Offset(150, 150),
+      );
+      final other = TextDrawable(text: 'Other', position: const Offset(50, 50));
+      final controller = PainterController(drawables: [other, drawable]);
+      addTearDown(controller.dispose);
+
+      await tester.pumpWidget(buildPainter(controller));
+      await tester.pumpAndSettle();
+
+      controller.editTextDrawable(drawable);
+      await tester.pumpAndSettle();
+
+      await tester.enterText(find.byType(EditableText), '   ');
+      await tester.testTextInput.receiveAction(TextInputAction.done);
+      await tester.pumpAndSettle();
+
+      expect(controller.drawables, [same(other)]);
+      expect(find.byType(EditableText), findsNothing);
+      controller.undo();
+      await tester.pumpAndSettle();
+      expect(controller.drawables, [same(other), same(drawable)]);
+      expect(controller.drawables.last.isHidden, isFalse);
+      expect(tester.takeException(), isNull);
+    },
+  );
+
+  testWidgets(
+    'Asite: finishing an edit without changes keeps one visible text',
+    (tester) async {
+      final drawable = TextDrawable(
+        text: 'Same',
+        position: const Offset(150, 150),
+      );
+      final controller = PainterController(drawables: [drawable]);
+      addTearDown(controller.dispose);
+
+      await tester.pumpWidget(buildPainter(controller));
+      await tester.pumpAndSettle();
+
+      controller.editTextDrawable(drawable);
+      await tester.pumpAndSettle();
+      await tester.testTextInput.receiveAction(TextInputAction.done);
+      await tester.pumpAndSettle();
+
+      expect(controller.drawables, hasLength(1));
+      final after = controller.drawables.single as TextDrawable;
+      expect(after.text, 'Same');
+      expect(after.isHidden, isFalse);
+      expect(controller.selectedObjectDrawable, same(after));
+      expect(find.byType(EditableText), findsNothing);
+
+      controller.undo();
+      await tester.pumpAndSettle();
+      expect(controller.drawables, [same(drawable)]);
+      expect(controller.canUndo, isFalse);
+      expect(tester.takeException(), isNull);
+    },
+  );
+
+  testWidgets('Asite: editing a text does not touch the other drawables', (
+    tester,
+  ) async {
+    final first = TextDrawable(text: 'One', position: const Offset(50, 50));
+    final second = TextDrawable(text: 'Two', position: const Offset(150, 150));
+    final third = TextDrawable(text: 'Three', position: const Offset(100, 250));
+    final controller = PainterController(drawables: [first, second, third]);
+    addTearDown(controller.dispose);
+
+    await tester.pumpWidget(buildPainter(controller));
+    await tester.pumpAndSettle();
+
+    controller.editTextDrawable(second);
+    await tester.pumpAndSettle();
+
+    expect(controller.drawables, hasLength(3));
+    expect(controller.drawables[0], same(first));
+    expect(controller.drawables[1].isHidden, isTrue);
+    expect(controller.drawables[2], same(third));
+
+    await tester.enterText(find.byType(EditableText), 'Two edited');
+    await tester.testTextInput.receiveAction(TextInputAction.done);
+    await tester.pumpAndSettle();
+
+    expect(controller.drawables, hasLength(3));
+    expect(controller.drawables[0], same(first));
+    expect((controller.drawables[1] as TextDrawable).text, 'Two edited');
+    expect(controller.drawables[1].isHidden, isFalse);
+    expect(controller.drawables[2], same(third));
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('Asite: selection while a text is being edited', (tester) async {
+    final drawable = TextDrawable(
+      text: 'Select me',
+      position: const Offset(150, 150),
+    );
+    final controller = PainterController(drawables: [drawable]);
+    addTearDown(controller.dispose);
+
+    await tester.pumpWidget(buildPainter(controller));
+    await tester.pumpAndSettle();
+
+    controller.editTextDrawable(drawable);
+    await tester.pumpAndSettle();
+
+    // The hidden stand-in replaces the original in the list, but the original stays selected.
+    expect(controller.drawables.single.isHidden, isTrue);
+    expect(controller.selectedObjectDrawable, same(drawable));
+    expect(controller.drawables, isNot(contains(drawable)));
+  });
+
+  testWidgets(
     'Asite: a long press in the text editor shows the copy/paste menu',
     (tester) async {
       final controller = PainterController();
