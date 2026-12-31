@@ -84,9 +84,8 @@ class _TextWidgetState extends State<_TextWidget> {
 
     // Calculate the center of the painter
     final renderBox =
-        PainterController.of(
-              context,
-            ).painterKey.currentContext?.findRenderObject()
+        PainterController.of(context).painterKey.currentContext
+                ?.findRenderObject()
             as RenderBox?;
     final center = renderBox == null
         ? Offset.zero
@@ -286,17 +285,23 @@ class EditTextWidgetState extends State<EditTextWidget>
           child: ValueListenableBuilder<PainterControllerValue>(
             valueListenable: widget.controller,
             builder: (context, value, child) => Center(
-              child: EditableText(
-                controller: textEditingController,
-                focusNode: textFieldNode,
-                style: value.settings.text.textStyle,
+              // Asite: upstream 2.2.0 uses a plain EditableText here, which has no copy/paste menu
+              // or selection handles.
+              child: TextField(
+                decoration: const InputDecoration(
+                  border: InputBorder.none,
+                  contentPadding: EdgeInsets.zero,
+                  isDense: true,
+                ),
                 cursorColor: const Color(0xFFFFFFFF),
-                backgroundCursorColor: const Color(0x00000000),
-                keyboardType: TextInputType.multiline,
                 inputFormatters: [LengthLimitingTextInputFormatter(1000)],
                 minLines: 1,
                 maxLines: 10,
+                controller: textEditingController,
+                focusNode: textFieldNode,
+                style: value.settings.text.textStyle,
                 textAlign: textAlign,
+                textAlignVertical: TextAlignVertical.center,
                 onEditingComplete: onEditingComplete,
               ),
             ),

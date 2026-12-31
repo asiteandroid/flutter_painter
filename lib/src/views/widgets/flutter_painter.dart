@@ -2,9 +2,12 @@ import 'dart:async';
 import 'dart:math';
 
 import 'package:flutter/gestures.dart';
-import 'package:flutter/services.dart'
-    show LengthLimitingTextInputFormatter, TextInputType;
+// Asite: for the text editor in text_widget.dart.
+import 'package:flutter/material.dart'
+    show InputBorder, InputDecoration, TextField;
+import 'package:flutter/services.dart' show LengthLimitingTextInputFormatter;
 import 'package:flutter/widgets.dart';
+
 import '../../controllers/events/selected_object_drawable_removed_event.dart';
 import '../../controllers/helpers/renderer_check/renderer_check.dart';
 import '../../controllers/drawables/drawable.dart';
@@ -23,6 +26,7 @@ import '../../controllers/painter_controller.dart';
 import '../../controllers/helpers/border_box_shadow.dart';
 import '../../extensions/painter_controller_helper_extension.dart';
 import 'painter_controller_widget.dart';
+
 import 'dart:math' as math;
 
 part 'free_style_widget.dart';
@@ -38,8 +42,10 @@ typedef DrawableDeletedCallback = void Function(Drawable drawable);
 typedef FreeStyleDrawingCallback = void Function(PathDrawable drawable);
 
 /// Defines the builder used with [FlutterPainter.builder] constructor.
-typedef FlutterPainterBuilderCallback =
-    Widget Function(BuildContext context, Widget painter);
+typedef FlutterPainterBuilderCallback = Widget Function(
+  BuildContext context,
+  Widget painter,
+);
 
 final Expando<Size> _painterCoordinateSpaceSizes = Expando<Size>(
   'flutter_painter_coordinate_space',

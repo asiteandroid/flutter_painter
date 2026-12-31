@@ -209,9 +209,7 @@ void main() {
 
     expect(controller.selectedObjectDrawable, same(drawable));
     expect(find.byType(EditableText), findsOneWidget);
-    final editableText = tester.widget<EditableText>(
-      find.byType(EditableText),
-    );
+    final editableText = tester.widget<EditableText>(find.byType(EditableText));
     expect(editableText.controller.text, 'Edit me');
     expect(editableText.focusNode.hasFocus, isTrue);
 
@@ -279,6 +277,30 @@ void main() {
       expect(controller.drawables, [same(drawable)]);
       expect(tester.takeException(), isNull);
     },
+  );
+
+  testWidgets(
+    'Asite: a long press in the text editor shows the copy/paste menu',
+    (tester) async {
+      final controller = PainterController();
+      addTearDown(controller.dispose);
+
+      await tester.pumpWidget(buildPainter(controller));
+      await tester.pumpAndSettle();
+      controller.addText();
+      await tester.pumpAndSettle();
+      await tester.enterText(find.byType(EditableText), 'Copy');
+      await tester.pumpAndSettle();
+
+      await tester.longPress(find.byType(EditableText));
+      await tester.pumpAndSettle();
+      expect(find.byType(AdaptiveTextSelectionToolbar), findsOneWidget);
+      expect(tester.takeException(), isNull);
+    },
+    variant: const TargetPlatformVariant({
+      TargetPlatform.android,
+      TargetPlatform.iOS,
+    }),
   );
 
   testWidgets('controller subscriptions rebind when the painter changes', (
