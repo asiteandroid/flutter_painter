@@ -1,4 +1,5 @@
 import 'dart:math';
+import 'dart:ui' show Color;
 
 import 'package:flutter/foundation.dart';
 
@@ -17,7 +18,7 @@ class ObjectSettings {
   static const Set<TargetPlatform> _mobileTargetPlatforms = {
     TargetPlatform.android,
     TargetPlatform.fuchsia,
-    TargetPlatform.iOS
+    TargetPlatform.iOS,
   };
 
   /// The layout-assist settings of the current object.
@@ -41,13 +42,19 @@ class ObjectSettings {
   /// If you need more custom control, you can for example use the cursor state from a [MouseRegion]
   /// to determine if the user is using a mouse or not (for example, if someone is using an iPad with a mouse and keyboard).
   final ObjectShowScaleRotationControlsResolver
-      showScaleRotationControlsResolver;
+  showScaleRotationControlsResolver;
+
+  /// The color used for an object's control handle while it is active (being dragged).
+  ///
+  /// Defaults to Material 3's baseline light `ColorScheme.secondary`.
+  final Color activeControlColor;
 
   /// Creates a [TextSettings] with the given [layoutAssist].
   const ObjectSettings({
     this.layoutAssist = const ObjectLayoutAssistSettings(),
     this.enlargeControlsResolver = _enlargeControls,
     this.showScaleRotationControlsResolver = _showScaleRotationControls,
+    this.activeControlColor = const Color(0xFF625B71),
   });
 
   /// Creates a copy of this but with the given fields replaced with the new values.
@@ -55,13 +62,16 @@ class ObjectSettings {
     ObjectLayoutAssistSettings? layoutAssist,
     ObjectEnlargeControlsResolver? enlargeControlsResolver,
     ObjectShowScaleRotationControlsResolver? showScaleRotationControlsResolver,
+    Color? activeControlColor,
   }) {
     return ObjectSettings(
       layoutAssist: layoutAssist ?? this.layoutAssist,
       enlargeControlsResolver:
           enlargeControlsResolver ?? this.enlargeControlsResolver,
-      showScaleRotationControlsResolver: showScaleRotationControlsResolver ??
+      showScaleRotationControlsResolver:
+          showScaleRotationControlsResolver ??
           this.showScaleRotationControlsResolver,
+      activeControlColor: activeControlColor ?? this.activeControlColor,
     );
   }
 

@@ -4,25 +4,17 @@ import 'package:flutter/painting.dart';
 ///
 /// This is used to show an outer shadow blur for object controls.
 class BorderBoxShadow extends BoxShadow {
-  /// The blur style to use.
-  final BlurStyle blurStyle;
-
   /// Creates a new [BorderBoxShadow] with the given `blurStyle` and other arguments matching [BoxShadow].
   const BorderBoxShadow({
-    Color color = const Color(0xFF000000),
-    Offset offset = Offset.zero,
-    double blurRadius = 0.0,
-    double spreadRadius = 0.0,
-    this.blurStyle = BlurStyle.outer,
-  }) : super(
-            color: color,
-            offset: offset,
-            blurRadius: blurRadius,
-            spreadRadius: spreadRadius);
+    super.color,
+    super.offset,
+    super.blurRadius,
+    super.spreadRadius,
+    super.blurStyle = BlurStyle.outer,
+  });
 
-  /// Create the [Paint] object that corresponds to this shadow description.
-  ///
-  /// This is an overridden method that uses the passed [blurStyle] instead of defaulting to [BlurStyle.normal].
+  /// Asite: paints the shadow as a stroke so only the border casts it. With the default fill the
+  /// shadow covered the whole control box on iOS (Flutter 3.19 and later).
   @override
   Paint toPaint() {
     final Paint result = Paint()
