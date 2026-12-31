@@ -218,7 +218,7 @@ class EditTextWidgetState extends State<EditTextWidget>
       textFieldNode.requestFocus();
     });
 
-    // Initialize the text in the [TextField] to the drawable text
+    // Initialize the text in the [EditableText] to the drawable text
     textEditingController.text = widget.drawable.text;
     textAlign = widget.drawable.textAlign;
 

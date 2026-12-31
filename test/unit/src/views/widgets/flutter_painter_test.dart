@@ -242,7 +242,7 @@ void main() {
     expect(controller.drawables.single.isHidden, isTrue);
     expect(controller.canUndo, isFalse);
 
-    await tester.enterText(find.byType(TextField), 'Edited');
+    await tester.enterText(find.byType(EditableText), 'Edited');
     await tester.testTextInput.receiveAction(TextInputAction.done);
     await tester.pumpAndSettle();
 
